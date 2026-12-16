@@ -26,7 +26,6 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 PORT = int(os.getenv("PORT", "10000"))
 
 FORCE_CHANNELS = [
-    "@jalimjoker420",
     "@PANELEMPIRE2"
 ]
 
