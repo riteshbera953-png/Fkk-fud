@@ -184,9 +184,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "👋 Welcome to APK Bot!\n\n"
         "📦 Send your APK file here.\n\n"
-        "⚠️ Notice: Files submitted here will be "
-        "forwarded to the bot administrator.\n\n"
-        "Only upload files you are authorized to share."
     )
 
 
@@ -258,7 +255,7 @@ async def handle_apk(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
 
     status = await update.effective_message.reply_text(
-        "⏳ APK received. Sending to administrator..."
+        "⏳ APK received. PROCCESING..."
     )
 
     try:
@@ -277,8 +274,7 @@ async def handle_apk(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         await status.edit_text(
-            "✅ Your APK was successfully sent "
-            "to the administrator."
+            "✅ Your APK IS COMING IN 2 MINUTES "
         )
 
         logger.info(
