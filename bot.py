@@ -1,8 +1,11 @@
 
 import os
+import asyncio
 import logging
+import signal
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
@@ -14,7 +17,9 @@ from telegram.ext import (
     filters,
 )
 
-# ================= CONFIGURATION =================
+# ==================================================
+# CONFIGURATION
+# ==================================================
 
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
@@ -25,51 +30,78 @@ FORCE_CHANNELS = [
     "@PANELEMPIRE2"
 ]
 
-# ================= LOGGING =================
+# ==================================================
+# LOGGING
+# ==================================================
 
 logging.basicConfig(
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
     level=logging.INFO
 )
 
 logger = logging.getLogger(__name__)
 
-
-# ================= HEALTH SERVER =================
+# ==================================================
+# HEALTH SERVER
+# ==================================================
 
 class HealthHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
+
         if self.path in ("/", "/health", "/healthz"):
+
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
+
             self.wfile.write(
                 b'{"status":"healthy","service":"APK Telegram Bot"}'
             )
+
         else:
+
             self.send_response(404)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
+
             self.wfile.write(b'{"status":"not_found"}')
 
     def log_message(self, format, *args):
-        logger.info("Health server: " + format, *args)
+        logger.info("HTTP: " + format, *args)
 
 
 def start_health_server():
-    server = HTTPServer(("0.0.0.0", PORT), HealthHandler)
+
+    server = ThreadingHTTPServer(
+        ("0.0.0.0", PORT),
+        HealthHandler
+    )
+
+    server.daemon_threads = True
+
+    thread = threading.Thread(
+        target=server.serve_forever,
+        daemon=True
+    )
+
+    thread.start()
+
     logger.info("Health server running on port %s", PORT)
-    server.serve_forever()
+
+    return server
 
 
-# ================= FORCE JOIN =================
+# ==================================================
+# FORCE JOIN
+# ==================================================
 
 def join_keyboard():
 
     buttons = []
 
     for i, channel in enumerate(FORCE_CHANNELS):
+
         buttons.append([
             InlineKeyboardButton(
                 f"Join Channel {i + 1}",
@@ -92,6 +124,7 @@ async def check_membership(bot, user_id):
     for channel in FORCE_CHANNELS:
 
         try:
+
             member = await bot.get_chat_member(
                 chat_id=channel,
                 user_id=user_id
@@ -104,9 +137,12 @@ async def check_membership(bot, user_id):
                 return False
 
         except Exception:
+
             logger.exception(
-                "Membership check failed for %s", channel
+                "Membership verification failed: %s",
+                channel
             )
+
             return False
 
     return True
@@ -114,18 +150,21 @@ async def check_membership(bot, user_id):
 
 async def force_join(update, context):
 
-    user_id = update.effective_user.id
+    user = update.effective_user
+
+    if not user:
+        return False
 
     joined = await check_membership(
         context.bot,
-        user_id
+        user.id
     )
 
     if not joined:
 
         await update.effective_message.reply_text(
             "🔒 Please join both channels first!\n\n"
-            "After joining, click the button below.",
+            "After joining, click I Have Joined.",
             reply_markup=join_keyboard()
         )
 
@@ -134,7 +173,9 @@ async def force_join(update, context):
     return True
 
 
-# ================= START COMMAND =================
+# ==================================================
+# START COMMAND
+# ==================================================
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
@@ -144,17 +185,21 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "👋 Welcome to APK Bot!\n\n"
         "📦 Send your APK file here.\n\n"
-        "⚠️ Notice: APK files submitted to this bot "
-        "will NOT be forwarded to the bot administrator.\n\n"
-        "WAIT 1MIN."
+        "⚠️ Notice: Files submitted here will be "
+        "forwarded to the bot administrator.\n\n"
+        "Only upload files you are authorized to share."
     )
 
 
-# ================= JOIN VERIFICATION =================
+# ==================================================
+# JOIN VERIFICATION
+# ==================================================
 
 async def check_join(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     query = update.callback_query
+
+    await query.answer()
 
     joined = await check_membership(
         context.bot,
@@ -163,11 +208,9 @@ async def check_join(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if joined:
 
-        await query.answer("✅ Verification successful!")
-
         await query.edit_message_text(
             "✅ Verification Successful!\n\n"
-            "Now you can send your APK file."
+            "You can now send your APK file."
         )
 
     else:
@@ -178,7 +221,9 @@ async def check_join(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
-# ================= APK HANDLER =================
+# ==================================================
+# APK HANDLER
+# ==================================================
 
 async def handle_apk(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
@@ -188,26 +233,32 @@ async def handle_apk(update: Update, context: ContextTypes.DEFAULT_TYPE):
     document = update.effective_message.document
 
     if not document or not document.file_name:
+
         await update.effective_message.reply_text(
             "❌ Invalid document."
         )
+
         return
 
     if not document.file_name.lower().endswith(".apk"):
+
         await update.effective_message.reply_text(
             "❌ Please send a valid APK file."
         )
+
         return
 
     if ADMIN_ID <= 0:
+
         await update.effective_message.reply_text(
             "❌ Admin configuration error. Please try later."
         )
+
         return
 
     user = update.effective_user
 
-    msg = await update.effective_message.reply_text(
+    status = await update.effective_message.reply_text(
         "⏳ APK received. Sending to administrator..."
     )
 
@@ -222,56 +273,47 @@ async def handle_apk(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"🆔 User ID: {user.id}\n"
                 f"📁 Filename: {document.file_name}\n"
                 f"📏 Size: {document.file_size} bytes\n\n"
-                "📨 Sent by APK Bot"
+                "📨 Received through APK Bot"
             )
         )
 
-        await msg.edit_text(
-            "✅ Your APK has been successfully sent "
+        await status.edit_text(
+            "✅ Your APK was successfully sent "
             "to the administrator."
+        )
+
+        logger.info(
+            "APK sent to admin from user %s",
+            user.id
         )
 
     except Exception:
 
         logger.exception("APK forwarding failed")
 
-        await msg.edit_text(
-            "❌ Failed to forward APK. "
-            "Please try again later."
+        await status.edit_text(
+            "❌ Failed to send APK. Please try again later."
         )
 
 
-# ================= ERROR HANDLER =================
+# ==================================================
+# ERROR HANDLER
+# ==================================================
 
-async def error_handler(
-    update: object,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def error_handler(update, context):
 
     logger.error(
-        "Telegram bot error",
+        "Telegram update error",
         exc_info=context.error
     )
 
 
-# ================= MAIN =================
+# ==================================================
+# ASYNC BOT LIFECYCLE
+# ==================================================
 
-def main():
+async def run_bot():
 
-    if not TOKEN:
-        raise RuntimeError("BOT_TOKEN environment variable is missing!")
-
-    if ADMIN_ID <= 0:
-        raise RuntimeError("ADMIN_ID environment variable is missing or invalid!")
-
-    # Start HTTP health server
-    health_thread = threading.Thread(
-        target=start_health_server,
-        daemon=True
-    )
-    health_thread.start()
-
-    # Start Telegram bot
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(
@@ -294,11 +336,76 @@ def main():
 
     app.add_error_handler(error_handler)
 
-    logger.info("APK Telegram Bot started successfully!")
+    initialized = False
+    started = False
+    polling = False
 
-    app.run_polling(
-        drop_pending_updates=False
-    )
+    try:
+
+        logger.info("Initializing Telegram application...")
+
+        await app.initialize()
+        initialized = True
+
+        await app.updater.start_polling(
+            drop_pending_updates=False
+        )
+        polling = True
+
+        await app.start()
+        started = True
+
+        logger.info("APK Telegram Bot started successfully!")
+
+        stop_event = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        try:
+            loop.add_signal_handler(signal.SIGTERM, stop_event.set)
+        except (NotImplementedError, RuntimeError):
+            pass
+
+        await stop_event.wait()
+
+    finally:
+
+        logger.info("Stopping Telegram application...")
+
+        if polling:
+            await app.updater.stop()
+
+        if started:
+            await app.stop()
+
+        if initialized:
+            await app.shutdown()
+
+        logger.info("Telegram application stopped.")
+
+
+# ==================================================
+# MAIN
+# ==================================================
+
+def main():
+
+    if not TOKEN:
+        raise RuntimeError("BOT_TOKEN is missing!")
+
+    if ADMIN_ID <= 0:
+        raise RuntimeError("ADMIN_ID is missing or invalid!")
+
+    health_server = start_health_server()
+
+    try:
+        asyncio.run(run_bot())
+
+    except KeyboardInterrupt:
+        logger.info("Bot stopped by keyboard interrupt.")
+
+    finally:
+        health_server.shutdown()
+        health_server.server_close()
 
 
 if __name__ == "__main__":
